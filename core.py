@@ -154,12 +154,12 @@ def parse_notes(name,data,date_overrides=None):
             if re.match(r'^\d+\s+\d+',line) and 'STORNO POS DA INC\\C\\CORR' in line:
                 stornos.append(base);continue
             if not re.match(r'^\d+\s+[\d-]+\s',line):continue
-            if 'PAG A MZ POS' not in line and 'RIMB\\CRED\\ A MZ POS' not in line:continue
+            if not re.search(r'\bA\W*MZ\W*POS\b',line,re.I):continue
             cm=re.search(r'\bCD\s+(\d+)\b',line)
             if cm:base['code']=str(int(cm[1]))
             tail=re.split(r'\d[\d.]*,\d{2}',line)[-1].strip()
             base['description']=tail
-            base['customer']=re.split(r'PAG A MZ POS|RIMB\\CRED\\',tail)[0].strip() if not cm else ''
+            base['customer']=re.split(r'\bPAG\b|\bRIMB\W*CRED\b|\bA\W*MZ\W*POS\b',tail,maxsplit=1,flags=re.I)[0].strip() if not cm else ''
             rows.append(base)
     warnings=[f'{name}, pagina {r["page"]}: data confermata manualmente {r["date"]}.' for r in date_info if r['source']=='manual']
     for s in stornos:
