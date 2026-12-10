@@ -10,3 +10,9 @@ Mantieni l’eseguibile e la cartella _internal insieme.
 I documenti non vengono caricati online.
 Questo pacchetto non contiene documenti contabili o anagrafiche.
 L’eseguibile del prototipo non è firmato digitalmente.
+
+ARCHIVIO
+I confronti vengono salvati automaticamente sul PC. Usa Archivio per riaprirli,
+rinominarli o eliminarli. I file originali non vengono eliminati.
+I risultati persistono nella cartella %LOCALAPPDATA%\RiconciliaPOS,
+anche cambiando la cartella dell’eseguibile.

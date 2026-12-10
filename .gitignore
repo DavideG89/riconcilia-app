@@ -10,3 +10,7 @@ dist/
 *.xlsx
 *.xls
 *.zip
+
+data/
+*.sqlite3
+*.sqlite3-*

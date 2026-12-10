@@ -9,6 +9,17 @@ from openpyxl.utils import get_column_letter
 
 class InputError(ValueError): pass
 
+def read_document(reader,name,*args):
+    try:return reader(name,*args)
+    except InputError as exc:
+        exc.filename=name
+        raise
+    except Exception as exc:
+        error=InputError(f'Formato del file non leggibile ({type(exc).__name__}). Riesporta il documento originale.')
+        error.filename=name
+        raise error from exc
+
+
 def money(value):
     if isinstance(value,(int,float,Decimal)): d=Decimal(str(value))
     else:
@@ -32,8 +43,11 @@ def nextday(s):return (date.fromisoformat(s)+timedelta(days=1)).isoformat()
 def norm(s):return re.sub(r'\s+',' ',str(s or '').strip()).lower()
 def pdf(data):
     try:
-        r=PdfReader(io.BytesIO(data)); texts=[p.extract_text() or '' for p in r.pages]
-    except Exception as e: raise InputError('PDF non leggibile o protetto.') from e
+        r=PdfReader(io.BytesIO(data))
+        if r.is_encrypted and not r.decrypt(''):raise InputError('PDF protetto da password.')
+        texts=[p.extract_text() or '' for p in r.pages]
+    except InputError:raise
+    except Exception as e: raise InputError('Formato PDF non leggibile o file danneggiato.') from e
     if not any(t.strip() for t in texts):raise InputError('PDF senza testo: questa versione richiede PDF testuali, non scansioni.')
     return texts
 
@@ -198,11 +212,11 @@ def analyze(files):
         name=f['name'];data=f['data'];role=f['role'];digest=hashlib.sha256(data).hexdigest()
         if (role,digest) in seen:warnings.append(f'{name}: copia identica ignorata.');continue
         seen.add((role,digest));inventory.append({'name':name,'role':role})
-        if role=='pos':ps.extend(parse_pos(name,data))
+        if role=='pos':ps.extend(read_document(parse_pos,name,data))
         elif role=='notes':
-            rr,dd,ww=parse_notes(name,data,f.get('date_overrides'));ns.extend(rr);dates.update(dd);warnings.extend(ww)
+            rr,dd,ww=read_document(parse_notes,name,data,f.get('date_overrides'));ns.extend(rr);dates.update(dd);warnings.extend(ww)
         elif role=='clients':
-            for c,n in parse_clients(name,data).items():clients[c].update(n)
+            for c,n in read_document(parse_clients,name,data).items():clients[c].update(n)
     if not ps or not dates:raise InputError('Carica almeno un file POS e una prima nota.')
     excluded=sum(p['state']=='negata' for p in ps)
     pending=[p for p in ps if p['state'] not in ('negata','contabilizzata')]
@@ -235,7 +249,7 @@ def analyze(files):
         if n:status='shift' if p.get('shift') else ('sum' if p.get('sum') else 'ok')
         else:status='missing' if p['date'] in dates and nextday(p['date']) in dates else 'incomplete'
         missing=[d for d in [p['date'],nextday(p['date'])] if d not in dates]
-        output.append({'id':i,'date':p['date'],'note_date':n['date'] if n else '', 'code':n['code'] if n else '', 'customer':n['customer'] if n else '', 'amount':p['amount'],'allocated':p['amount'] if n else None,'note_total':n['amount'] if n else None,'status':status,'group':f'G{p["match"]+1}' if p.get('sum') else '', 'pos_file':p['file'],'pos_ref':p['ref'],'time':p['time'],'note_file':n['file'] if n else '', 'note_ref':n['ref'] if n else '', 'description':n['description'] if n else '', 'detail':('Somma di transazioni POS. ' if p.get('sum') else '')+('Registrazione il giorno successivo.' if p.get('shift') else '') if n else ('Manca prima nota: '+', '.join(missing) if missing else 'Nessun importo corrispondente nelle due date.'),'client_check':bool(n and n['code'] and n['customer']=='Cliente da verificare')})
+        output.append({'id':i,'date':p['date'],'note_date':n['date'] if n else '', 'code':n['code'] if n else '', 'customer':n['customer'] if n else '', 'amount':p['amount'],'allocated':p['amount'] if n else None,'note_total':n['amount'] if n else None,'status':status,'group':f'G{p["match"]+1}' if p.get('sum') else '', 'pos_file':p['file'],'pos_ref':p['ref'],'time':p['time'],'note_file':n['file'] if n else '', 'note_ref':n['ref'] if n else '', 'description':n['description'] if n else '', 'detail':('Somma di transazioni POS. ' if p.get('sum') else '')+('Registrazione il giorno successivo.' if p.get('shift') else '') if n else ('Manca prima nota: '+', '.join(missing) if missing else f'Nessuna operazione di prima nota disponibile con importo esatto {p["amount"]/100:.2f} EUR nelle date {p["date"]} e {nextday(p["date"])}. Le righe già associate non vengono riutilizzate.'),'client_check':bool(n and n['code'] and n['customer']=='Cliente da verificare')})
     for p in pending:
         output.append({'id':len(output),'date':p['date'],'note_date':'','code':'','customer':'','amount':p['amount'],'allocated':None,'note_total':None,'status':'state','group':'','pos_file':p['file'],'pos_ref':p['ref'],'time':p['time'],'note_file':'','note_ref':'','description':'','detail':f'Stato POS: {p["state"] or "non indicato"}. Verifica necessaria.','client_check':False})
     daily=[]

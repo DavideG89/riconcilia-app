@@ -10,6 +10,9 @@ def start_server():
     return server,f'http://127.0.0.1:{server.server_address[1]}'
 
 def smoke_test(fixture_path,report_path):
+    import server as backend
+    from archive import Archive
+    backend.ARCHIVE=Archive(Path(report_path).parent/'smoke-archive.sqlite3')
     server,url=start_server()
     try:
         with urllib.request.urlopen(url,timeout=20) as r:assert b'Avvia confronto' in r.read()
@@ -26,10 +29,19 @@ def smoke_test(fixture_path,report_path):
         assert result['counts']['shift']==1,result['counts']
         assert result['counts']['sum']==2,result['counts']
         assert result['excluded']==1
+        key=result['archive']['id']
+        backend.RESULTS.clear()
+        listing=json.loads(post('archive/list',{}))
+        assert any(item['id']==key for item in listing['items'])
+        restored=json.loads(post('archive/open',{'id':key}))
+        assert restored['rows']==result['rows']
+        assert json.loads(post('archive/rename',{'id':key,'title':'Confronto di prova'}))['ok']
         data=post('export',{'session':result['session']})
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             assert z.testzip() is None
             assert 'xl/workbook.xml' in z.namelist()
+        assert json.loads(post('archive/delete',{'id':key}))['ok']
+        assert not json.loads(post('archive/list',{}))['items']
         Path(report_path).write_text(json.dumps({'ok':True,'counts':result['counts'],'excel_bytes':len(data)}),encoding='utf-8')
     finally:server.shutdown();server.server_close()
 
