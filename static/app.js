@@ -12,7 +12,7 @@ document.addEventListener('click',e=>{const r=e.target.closest('[data-remove]');
 for(const box of document.querySelectorAll('.upload')){box.addEventListener('dragover',e=>{e.preventDefault();box.classList.add('over');});box.addEventListener('dragleave',()=>box.classList.remove('over'));box.addEventListener('drop',e=>{e.preventDefault();box.classList.remove('over');addFiles(box.dataset.role,e.dataTransfer.files);});}
 async function api(path,payload){const {token}=await config;const response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Local-Token':token},body:JSON.stringify(payload)});if(!response.ok){let err;try{err=await response.json();}catch{err={error:'Il server locale non ha completato la richiesta.'};}throw Error(err.error);}return response;}
 function b64(f){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(f);});}
-async function run(demo=false){if(busy)return;setBusy(true);message('Lettura dei documenti e dell’anagrafica clienti…');try{let response;if(demo){response=await api('demo',{});}else{const all=Object.entries(files).flatMap(([role,ff])=>ff.map(f=>({role,f})));if(all.reduce((s,x)=>s+x.f.size,0)>35*1024*1024)throw Error('Carica al massimo 35 MB complessivi.');const payload=await Promise.all(all.map(async({role,f})=>({role,name:f.name,content:await b64(f)})));response=await api('analyze',{files:payload});}result=await response.json();showResult();message('Confronto completato. '+result.excluded+' transazioni negate ignorate.');}catch(e){message(e.message,true);}finally{setBusy(false);}}
+async function run(demo=false){if(busy)return;setBusy(true);message('Lettura dei documenti e dell’anagrafica clienti…');try{let response;if(demo){response=await api('demo',{});}else{const all=Object.entries(files).flatMap(([role,ff])=>ff.map(f=>({role,f})));if(all.reduce((s,x)=>s+x.f.size,0)>35*1024*1024)throw Error('Carica al massimo 35 MB complessivi.');const payload=await Promise.all(all.map(async({role,f})=>({role,name:f.name,content:await b64(f)})));const inspection=await (await api('inspect-dates',{files:payload})).json();const confirmed=await confirmDates(payload,inspection);if(!confirmed){message('Confronto annullato: puoi correggere i documenti e riprovare.');return;}message('Date confermate. Confronto delle operazioni in corso…');response=await api('analyze',{files:confirmed});}result=await response.json();showResult();message('Confronto completato. '+result.excluded+' transazioni negate ignorate.');}catch(e){message(e.message,true);}finally{setBusy(false);}}
 $('#analyze').onclick=()=>run();$('#demo').onclick=()=>run(true);
 function showResult(){$('#results').hidden=false;$('#empty').hidden=true;const c=result.counts;$('#metrics').innerHTML=[['Operazioni associate',c.matched||0,'Stessa data, somme e slittamenti'],['Slittamenti',c.shift||0,'Attribuiti al giorno POS'],['Da verificare',c.review||0,'Include le prime note mancanti'],['Totale riconciliato',euro(result.matched_total),'Su '+euro(result.total)+' di POS validi']].map(([label,value,sub])=>`<div class="metric"><label>${label}</label><b>${value}</b><small>${sub}</small></div>`).join('');$('#coverage').textContent='Prime note disponibili: '+result.note_dates.map(dt).join(' · ')+'   |   '+result.files.length+' documenti letti';$('#warnings').innerHTML=result.warnings.map(w=>`<div class="notice">${esc(w)}</div>`).join('')+(c.clients?`<div class="notice">${c.clients} operazioni associate hanno un codice cliente da verificare nell’anagrafica.</div>`:'');$('#dateFilter').innerHTML='<option value="">Tutte le date POS</option>'+result.daily.map(d=>`<option value="${d.date}">${dt(d.date)}</option>`).join('');$('#search').value='';$('#statusFilter').value='';render();}
 function render(){if(!result)return;const query=norm($('#search').value),date=$('#dateFilter').value,status=$('#statusFilter').value;let rows=[];let heads=[];
@@ -27,3 +27,25 @@ function showDetail(id){const r=result.rows.find(x=>x.id===+id);if(!r)return;con
 $('#tbody').addEventListener('click',e=>{const tr=e.target.closest('[data-id]');if(tr)showDetail(tr.dataset.id);});$('#tbody').addEventListener('keydown',e=>{if(e.key==='Enter'){const tr=e.target.closest('[data-id]');if(tr)showDetail(tr.dataset.id);}});
 $('#export').onclick=async()=>{if(!result)return;setBusy(true);try{const response=await api('export',{session:result.session});const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Riconciliazione_POS.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),20000);message('Excel esportato. Gli esiti e il riepilogo rappresentano questo confronto; le annotazioni manuali sono modificabili.');}catch(e){message(e.message,true);}finally{setBusy(false);}};
 $('#navRules').onclick=()=>$('#rulesDialog').showModal();$('#navCompare').onclick=()=>window.scrollTo({top:0,behavior:'smooth'});document.querySelectorAll('dialog .close').forEach(b=>b.onclick=()=>b.closest('dialog').close());document.querySelectorAll('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close();}}));
+
+function confirmDates(payload,inspection){
+  const dialog=$('#datesDialog');
+  $('#datesError').textContent='';
+  $('#datesBody').innerHTML=inspection.documents.map(doc=>`<div class="date-document"><h3>${esc(doc.name)}</h3>${doc.pages.map(page=>`<label class="date-row"><span>Pagina ${page.page}<small>${page.problem?esc(page.problem):page.source==='continuation'?'Continuazione del documento':'Data riconosciuta nell’intestazione'}</small></span><input type="date" required data-file="${doc.index}" data-page="${page.page}" data-original="${page.date||''}" data-unresolved="${page.source==='unresolved'}" value="${page.date||''}" aria-label="Data ${esc(doc.name)} pagina ${page.page}"></label>`).join('')}</div>`).join('');
+  return new Promise(resolve=>{
+    let answer=null;
+    dialog.addEventListener('close',()=>resolve(answer),{once:true});
+    $('#datesForm').onsubmit=e=>{
+      e.preventDefault();
+      const fields=[...dialog.querySelectorAll('input[type=date]')];
+      if(fields.some(input=>!input.value||!input.validity.valid)){$('#datesError').textContent='Inserisci una data valida per ogni pagina.';return;}
+      for(const input of fields){
+        if(input.value!==input.dataset.original||input.dataset.unresolved==='true'){
+          const file=payload[+input.dataset.file];file.date_overrides??={};file.date_overrides[input.dataset.page]=input.value;
+        }
+      }
+      answer=payload;dialog.close();
+    };
+    dialog.showModal();
+  });
+}

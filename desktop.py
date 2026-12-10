@@ -19,6 +19,8 @@ def smoke_test(fixture_path,report_path):
         def post(path,body):
             req=urllib.request.Request(url+'/api/'+path,data=json.dumps(body).encode(),headers={'Content-Type':'application/json','X-Local-Token':TOKEN})
             return urllib.request.urlopen(req,timeout=90).read()
+        inspection=json.loads(post('inspect-dates',fixture))
+        assert all(page['date'] for doc in inspection['documents'] for page in doc['pages']),inspection
         result=json.loads(post('analyze',fixture))
         assert result['counts']['matched']==3,result['counts']
         assert result['counts']['shift']==1,result['counts']

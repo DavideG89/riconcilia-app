@@ -2,7 +2,7 @@ import argparse,base64,json,secrets,threading,webbrowser
 from pathlib import Path
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from urllib.parse import urlparse
-from core import analyze,export_excel,InputError
+from core import analyze,export_excel,InputError,inspect_note_dates
 ROOT=Path(__file__).resolve().parent
 TOKEN=secrets.token_urlsafe(24)
 RESULTS={}
@@ -24,11 +24,16 @@ class Handler(BaseHTTPRequestHandler):
         if size>50*1024*1024:return self.send(413,{'error':'Limite di caricamento: 35 MB complessivi.'})
         try:
             data=json.loads(self.rfile.read(size));path=urlparse(self.path).path
-            if path=='/api/analyze':
+            if path in ('/api/analyze','/api/inspect-dates'):
                 files=[]
                 for f in data.get('files',[]):
                     if f['role'] not in ['pos','notes','clients']:raise InputError('Tipo documento non valido.')
-                    files.append({'name':Path(f['name']).name,'role':f['role'],'data':base64.b64decode(f['content'],validate=True)})
+                    files.append({'name':Path(f['name']).name,'role':f['role'],'data':base64.b64decode(f['content'],validate=True),'date_overrides':f.get('date_overrides',{})})
+                if path=='/api/inspect-dates':
+                    documents=[]
+                    for i,f in enumerate(files):
+                        if f['role']=='notes':documents.append({'index':i,'name':f['name'],'pages':inspect_note_dates(f['name'],f['data'],f['date_overrides'])})
+                    return self.send(200,{'documents':documents})
                 with LOCK:
                     result=analyze(files);key=secrets.token_urlsafe(16)
                     if len(RESULTS)>=8:RESULTS.pop(next(iter(RESULTS)))

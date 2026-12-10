@@ -17,3 +17,7 @@ Questo repository contiene solo codice e test sintetici. Nessun documento contab
 Python 3.12, `pip install -r requirements.txt`, `python server.py --open`. Test: `python -m unittest -v test_core.py`.
 
 PDF testuali nel formato supportato; scansioni e file XLS non supportati. Preautorizzate da verificare. L’Excel fotografa il confronto; le modifiche manuali non rieseguono le associazioni.
+
+## Aggiornamento date
+
+La data viene letta dalla posizione nell’intestazione, anche quando aggiunta successivamente al PDF. Sono accettati anni a due o quattro cifre; gli anni a due cifre indicano 2000–2099. Prima del confronto viene mostrata la verifica delle date. Le conferme manuali sono riportate negli avvisi e nell’Excel. Il nome del file non determina automaticamente la data.

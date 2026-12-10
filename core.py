@@ -73,14 +73,66 @@ def parse_pos(name,data):
     if not recognized or not result:raise InputError(f'{name}: tabella POS non riconosciuta. Servono intestazioni Data e Importo; Stato è consigliato.')
     return result
 
-def parse_notes(name,data):
+DATE_TOKEN = re.compile(r"(?<!\d)(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(\d{4}|\d{2})(?!\d)")
+
+def header_date(value):
+    """Normalize accounting dates. Two-digit years are explicitly 2000–2099."""
+    m=DATE_TOKEN.fullmatch(value.strip())
+    if not m:raise InputError('Data non valida: usa giorno/mese/anno.')
+    dd,mm,yy=map(int,m.groups())
+    if len(m[3])==2:yy+=2000
+    try:return date(yy,mm,dd).isoformat()
+    except ValueError:raise InputError(f'Data non valida: {value}')
+
+def inspect_note_dates(name,data,overrides=None):
+    import pdfplumber
+    texts=pdf(data); overrides=overrides or {}
+    if not isinstance(overrides,dict):raise InputError('Conferme delle date non valide.')
+    entries=[];current=None
+    with pdfplumber.open(io.BytesIO(data)) as doc:
+        for number,(page,text) in enumerate(zip(doc.pages,texts),1):
+            if not text.strip():continue
+            words=page.extract_words()
+            anchors=[w for w in words if w['text'].strip(':').upper()=='DATA' and w['top']<page.height*.22]
+            candidates=set();invalid=False
+            for anchor in anchors:
+                # Read only the header line to the right of DATA, stopping at FOGLIO.
+                same=sorted([w for w in words if abs(w['top']-anchor['top'])<=6 and w['x0']>=anchor['x1']-1],key=lambda w:w['x0'])
+                field=[]
+                for w in same:
+                    if w['text'].upper().startswith('FOGLIO'):break
+                    field.append(w['text'])
+                for m in DATE_TOKEN.finditer(' '.join(field)):
+                    try:candidates.add(header_date(m[0]))
+                    except InputError:invalid=True
+            manual=overrides.get(str(number))
+            if manual:
+                if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',str(manual)):raise InputError('La data confermata deve essere nel formato AAAA-MM-GG.')
+                try:chosen=date.fromisoformat(manual).isoformat()
+                except ValueError:raise InputError('Data confermata non valida.')
+                source='manual';problem=''
+            elif len(candidates)==1 and not invalid:
+                chosen=next(iter(candidates));source='header';problem=''
+            elif anchors:
+                chosen=None;source='unresolved'
+                problem='Date multiple nell’intestazione: conferma la data.' if len(candidates)>1 else 'Data mancante o non valida nell’intestazione: confermala.'
+            else:
+                chosen=current;source='continuation' if current else 'unresolved'
+                problem='' if current else 'Data non riconosciuta nell’intestazione: confermala.'
+            current=chosen
+            entries.append({'page':number,'date':chosen,'source':source,'problem':problem,'candidates':sorted(candidates)})
+    return entries
+
+def parse_notes(name,data,date_overrides=None):
     if not name.lower().endswith('.pdf'):raise InputError('Per la prima nota carica PDF testuali nel formato degli esempi.')
     texts=pdf(data); dates=set(); rows=[]; stornos=[]
-    current=None
+    date_info=inspect_note_dates(name,data,date_overrides)
+    page_dates={r['page']:r for r in date_info}
     for p,t in enumerate(texts,1):
-        m=re.search(r'\bDATA\s+(\d{2}/\d{2}/\d{4})',t)
-        if m:current=day(m[1]);dates.add(current)
-        if not current:raise InputError(f'{name}: data della prima nota non riconosciuta.')
+        if not t.strip():continue
+        current=page_dates[p]['date']
+        if not current:raise InputError(f'{name}, pagina {p}: '+page_dates[p]['problem'])
+        dates.add(current)
         for line in t.splitlines():
             line=line.strip(); nums=re.findall(r'(?<!\d)\d[\d.]*,\d{2}',line)
             if not nums:continue
@@ -95,7 +147,7 @@ def parse_notes(name,data):
             base['description']=tail
             base['customer']=re.split(r'PAG A MZ POS|RIMB\\CRED\\',tail)[0].strip() if not cm else ''
             rows.append(base)
-    warnings=[]
+    warnings=[f'{name}, pagina {r["page"]}: data confermata manualmente {r["date"]}.' for r in date_info if r['source']=='manual']
     for s in stornos:
         linked=[r for r in rows if r['date']==s['date'] and r['amount']==s['amount'] and not r['code'] and re.search(r'PRIVAT',r['description'],re.I) and not r['group']]
         if len(linked)==1:
@@ -148,7 +200,7 @@ def analyze(files):
         seen.add((role,digest));inventory.append({'name':name,'role':role})
         if role=='pos':ps.extend(parse_pos(name,data))
         elif role=='notes':
-            rr,dd,ww=parse_notes(name,data);ns.extend(rr);dates.update(dd);warnings.extend(ww)
+            rr,dd,ww=parse_notes(name,data,f.get('date_overrides'));ns.extend(rr);dates.update(dd);warnings.extend(ww)
         elif role=='clients':
             for c,n in parse_clients(name,data).items():clients[c].update(n)
     if not ps or not dates:raise InputError('Carica almeno un file POS e una prima nota.')
